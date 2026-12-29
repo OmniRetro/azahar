@@ -1,0 +1,65 @@
+name: OmniRetro core
+
+# Builds the core OmniRetro ships, as the libretro.yml of the original does. A tag omniretro-N also publishes the library
+# and its SHA-256.
+on:
+  push:
+    branches: [omniretro]
+    tags: ['omniretro-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # The release of the original this branch starts from.
+  BASE: 5f885223e336d9059835cc37255a3999f7dcb042
+  BASE_TAG: 2127.1.1
+  LIBRARY: libazahar_libretro_android.so
+  NDK: 29.0.14206865
+  CMAKE: 3.30.3
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: recursive
+      # The core refuses the save states of any other revision: it stays the one of the release, our changes on top.
+      - name: Keep the revision of the original
+        run: |
+          git merge-base --is-ancestor "$BASE" HEAD
+          git reset -q --soft "$BASE"
+      - name: NDK and CMake
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK" "cmake;$CMAKE" > /dev/null
+      - name: Build
+        run: |
+          export GITHUB_REF_TYPE=tag GIT_TAG_NAME="$BASE_TAG"
+          cmake="$ANDROID_HOME/cmake/$CMAKE/bin/cmake"
+          "$cmake" -DENABLE_LIBRETRO=ON -DANDROID_PLATFORM=android-21 \
+              -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/$NDK/build/cmake/android.toolchain.cmake" \
+              -DANDROID_STL=c++_static -DANDROID_ABI=arm64-v8a . -B build/android
+          "$cmake" --build build/android --target azahar_libretro --config Release -j "$(nproc)"
+      - name: Collect the library
+        run: |
+          mkdir out
+          "$ANDROID_HOME/ndk/$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" -s \
+              -o "out/arm64-v8a-$LIBRARY" build/android/bin/Release/azahar_libretro.so
+          strings "out/arm64-v8a-$LIBRARY" | grep -qx "$BASE"
+          cd out && sha256sum *.so | tee SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: core
+          path: out/
+      - name: Publish
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" \
+              --notes "Built for [OmniRetro](https://github.com/neolao/OmniRetro) from [the original $BASE_TAG](https://github.com/azahar-emu/azahar/commit/$BASE) with [our changes](https://github.com/$GITHUB_REPOSITORY/compare/$BASE...$GITHUB_REF_NAME)."
