@@ -34,6 +34,7 @@ jobs:
       - name: Keep the revision of the original
         run: |
           git merge-base --is-ancestor "$BASE" HEAD
+          git config core.abbrev 7
           git reset -q --soft "$BASE"
       - name: NDK and CMake
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK" "cmake;$CMAKE" > /dev/null
