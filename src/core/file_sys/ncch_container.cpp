@@ -262,6 +262,19 @@ Loader::ResultStatus NCCHContainer::LoadHeader() {
 
     LOG_DEBUG(Service_FS, "NCCH type: {}", file->GetType().to_string());
 
+    // OmniRetro: some tools decrypt a game and leave its header marked as encrypted. The extended
+    // header repeats the program id, which it cannot do once encrypted.
+    if (!ncch_header.no_crypto && ncch_header.extended_header_size && ncch_header.program_id) {
+        u64_le jump_id{};
+        const std::size_t offset = sizeof(NCCH_Header) + offsetof(ExHeader_Header, system_info) +
+                                   offsetof(ExHeader_SystemInfo, jump_id);
+        if (file->ReadAtBytes(&jump_id, sizeof(jump_id), offset) == sizeof(jump_id) &&
+            jump_id == ncch_header.program_id) {
+            LOG_WARNING(Service_FS, "Marked as encrypted, but its contents are not: {}", filepath);
+            ncch_header.no_crypto.Assign(1);
+        }
+    }
+
     if (!ncch_header.no_crypto) {
         // Encrypted NCCH are not supported
         return Loader::ResultStatus::ErrorEncrypted;
